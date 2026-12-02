@@ -30,7 +30,7 @@
     '2026-09-01';
 
   const CAMPAIGN_END =
-    '2026-12-31';
+    '2027-01-01';
 
   let clubEnabled = false;
 
@@ -1637,6 +1637,9 @@
 
 
   function monthRange() {
+    if (effectiveCampaignDate() >= '2026-12-01') {
+      return { start: '2026-12-01', end: CAMPAIGN_END };
+    }
 
     const p =
       parseYmd(
@@ -1799,7 +1802,7 @@
           '2026-10-01',
           '2026-11-01',
           '2026-12-01',
-          '2026-12-31',
+          '2027-01-01',
         ],
       };
     }
@@ -1820,11 +1823,10 @@
        * 月表示では
        * 横軸の日付を毎週月曜日にする。
        */
-      ticks:
-        mondayTicks(
-          range.start,
-          range.end
-        ),
+      ticks: [...new Set([
+        ...mondayTicks(range.start, range.end),
+        ...(range.end === CAMPAIGN_END ? [CAMPAIGN_END] : []),
+      ])],
     };
   }
 
@@ -2297,7 +2299,7 @@
      *   9/7 9/14 9/21 9/28 のように月曜日。
      *
      * 全期間：
-     *   月初 + 12/31。
+     *   月初 + 1/1。
      */
     for (
       const ymd of

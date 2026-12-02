@@ -39,13 +39,18 @@ import {
    ・9/1→10/1
    ・10/1→11/1
    ・11/1→12/1
-   ・12/1→12/31
+   ・12/1→1/1
+   ・第5問：9/1→1/1（独立した予想クイズ）
    ・期間開始日 / 終了日の実測体重が全員分必要
    ・自動集計1位と管理画面選択チームを照合
    ・一致した場合だけ正式結果を固定保存
    ・正式結果保存後は変更不可
    ============================================================ */
 
+
+const FINAL_KEY = '2027-01-final';
+const FINAL_DATE = '2027-01-01';
+const FINAL_QUESTION = '2026年9月1日から2027年1月1日までで一番減量したチームは？';
 
 const DEVICE_ID_RE =
   /^[A-Za-z0-9_-]{8,64}$/;
@@ -152,6 +157,13 @@ async function ensureTables(env) {
     `)
     .run();
 
+
+  await env.DB.prepare(`
+    CREATE TABLE IF NOT EXISTS vote_final_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      published INTEGER NOT NULL CHECK (published IN (0, 1))
+    )
+  `).run();
 
   tablesReady =
     true;
@@ -264,15 +276,13 @@ function currentRoundKey(
   }
 
 
-  return (
-    year +
-    '-' +
-    pad2(month)
-  );
+  const candidate = year + '-' + pad2(month);
+  return candidate > '2027-01' ? '2027-01' : candidate;
 }
 
 
 function validRoundKey(key) {
+  if (key === FINAL_KEY) return true;
 
   return (
     /^\d{4}-(0[1-9]|1[0-2])$/
@@ -369,10 +379,28 @@ function roundMeta(
 }
 
 
+function finalDeadline() {
+  return jstEpoch(2026, 12, 15, 23, 59, 59, 999);
+}
+
+async function finalRound(env) {
+  return await env.DB.prepare(`
+    SELECT r.*, COALESCE(s.published, 0) AS published
+    FROM vote_rounds r LEFT JOIN vote_final_settings s ON s.id = 1
+    WHERE r.round_key = ?
+  `).bind(FINAL_KEY).first();
+}
+
 async function ensureRound(
   env,
   roundKey
 ) {
+  if (roundKey === FINAL_KEY) {
+    const row = await finalRound(env);
+    if (!row) throw new Error('final_quiz_not_created');
+    return { roundKey: FINAL_KEY, targetDate: FINAL_DATE,
+      deadlineAt: finalDeadline(), targetAt: jstEpoch(2027, 1, 1, 0, 0, 0, 0) };
+  }
 
   const meta =
     roundMeta(
@@ -891,11 +919,13 @@ async function memberFromRequest(
 async function getCurrent(
   req,
   env,
-  dev
+  dev,
+  key = currentRoundKey()
 ) {
-
-  const key =
-    currentRoundKey();
+  if (key === FINAL_KEY) {
+    const row = await finalRound(env);
+    if (!row || !row.published) return json(req, { ok: true, available: false });
+  }
 
 
   const meta =
@@ -973,6 +1003,7 @@ async function getCurrent(
 
       round: {
         key,
+        ...(key === FINAL_KEY ? { question: FINAL_QUESTION } : {}),
 
         target_date:
           meta.targetDate,
@@ -981,8 +1012,7 @@ async function getCurrent(
           meta.deadlineAt,
 
         open:
-          now <=
-          meta.deadlineAt,
+          now <= meta.deadlineAt && !(round && round.finalized_at),
 
         winner_team:
           round &&
@@ -1058,6 +1088,27 @@ async function getCurrent(
 /* ============================================================
    投票
    ============================================================ */
+
+async function saveFinalVote(req, env, dev) {
+  const body = await readBody(req);
+  const teamId = String(body.team_id || '');
+  if (!TEAM_IDS.has(teamId)) return bad(req, 'bad_team');
+  const now = Date.now();
+  if (now > finalDeadline()) return bad(req, 'vote_closed', 409);
+  const result = await env.DB.prepare(`
+    INSERT INTO vote_predictions (round_key, member_id, team_id, voted_at, updated_at)
+    SELECT ?, ?, ?, ?, ? WHERE EXISTS (
+      SELECT 1 FROM vote_rounds r JOIN vote_final_settings s ON s.id = 1
+      WHERE r.round_key = ? AND s.published = 1
+        AND r.finalized_at IS NULL AND r.deadline_at >= ?
+    )
+    ON CONFLICT(round_key, member_id) DO UPDATE SET
+      team_id = excluded.team_id, updated_at = excluded.updated_at
+  `).bind(FINAL_KEY, dev.member_id, teamId, now, now, FINAL_KEY, now).run();
+  if (!result.meta || !result.meta.changes) return bad(req, 'vote_closed', 409);
+  return json(req, { ok: true, voted: true, round_key: FINAL_KEY,
+    team_id: teamId, team_name: teamName(teamId), updated_at: now });
+}
 
 async function saveVote(
   req,
@@ -1393,6 +1444,11 @@ export async function memberVoteRoute(
   }
 
 
+  if (p === '/api/vote/final') {
+    if (m === 'GET') return await getCurrent(req, env, dev, FINAL_KEY);
+    if (m === 'POST') return await saveFinalVote(req, env, dev);
+  }
+
   if (
     p ===
       '/api/vote/current'
@@ -1512,6 +1568,36 @@ function adminAuthorized(
    管理画面
    ラウンド一覧
    ============================================================ */
+
+async function adminFinalSettings(req, env) {
+  const body = await readBody(req);
+  if (typeof body.published !== 'boolean') return bad(req, 'bad_request');
+  if (!body.published) {
+    await env.DB.prepare('UPDATE vote_final_settings SET published = 0 WHERE id = 1').run();
+    return json(req, { ok: true, published: false });
+  }
+  const now = Date.now();
+  const deadline = finalDeadline();
+  const row = await finalRound(env);
+  if (row && row.finalized_at) return bad(req, '確定済みの問題は再公開できません', 409);
+  if (now > deadline && !row) return bad(req, '投票締切を過ぎています', 409);
+  await env.DB.batch([
+    env.DB.prepare(`
+      INSERT INTO vote_rounds (round_key, target_date, deadline_at, winner_team,
+        finalized_at, created_at, updated_at) VALUES (?, ?, ?, NULL, NULL, ?, ?)
+      ON CONFLICT(round_key) DO UPDATE SET deadline_at = excluded.deadline_at,
+        updated_at = excluded.updated_at WHERE vote_rounds.finalized_at IS NULL
+    `).bind(FINAL_KEY, FINAL_DATE, deadline, now, now),
+    env.DB.prepare(`
+      INSERT INTO vote_final_settings (id, published) SELECT 1, 1 WHERE EXISTS (
+        SELECT 1 FROM vote_rounds WHERE round_key = ? AND finalized_at IS NULL
+      ) ON CONFLICT(id) DO UPDATE SET published = excluded.published
+    `).bind(FINAL_KEY),
+  ]);
+  const updated = await finalRound(env);
+  if (!updated || !updated.published || updated.finalized_at) return bad(req, 'vote_closed', 409);
+  return json(req, { ok: true, published: true });
+}
 
 async function adminRounds(
   req,
@@ -1707,15 +1793,9 @@ async function adminRounds(
           );
 
 
-        const officialFinalized =
-          !!(
-            officialPeriod &&
-            officialLocked.has(
-              String(
-                r.round_key
-              )
-            )
-          );
+        const officialFinalized = r.round_key === FINAL_KEY
+          ? !!r.finalized_at
+          : !!(officialPeriod && officialLocked.has(String(r.round_key)));
 
 
         return {
@@ -1796,6 +1876,7 @@ async function adminRounds(
         TEAMS,
 
       rounds,
+      final_quiz: await finalRound(env),
     }
   );
 }
@@ -1834,6 +1915,7 @@ async function adminVoters(
   }
 
 
+  if (roundKey === FINAL_KEY && !await finalRound(env)) return bad(req, 'bad_round', 404);
   await ensureRound(
     env,
     roundKey
@@ -2051,6 +2133,11 @@ async function adminSetResult(
   }
 
 
+  if (roundKey === FINAL_KEY) {
+    const row = await finalRound(env);
+    if (!row) return bad(req, 'bad_round', 404);
+    if (row.finalized_at) return bad(req, '確定済みの問題です', 409);
+  }
   const meta =
     await ensureRound(
       env,
@@ -2072,10 +2159,7 @@ async function adminSetResult(
    * 大会正式結果：
    * 正式期間の終了日以降に確定可能。
    *
-   * 最終結果は
-   * round_key=2027-01 を利用するが、
-   * 期間終了日は2026-12-31なので
-   * 12/31から確定できる。
+   * 第4問と第5問は2027年1月1日から確定可能。
    */
   const tooEarly =
     officialPeriod
@@ -2153,9 +2237,7 @@ async function adminSetResult(
    * 正式結果テーブルはコードから作らない。
    */
   if (
-    !await monthlyResultsTableExists(
-      env
-    )
+    roundKey !== FINAL_KEY && !await monthlyResultsTableExists(env)
   ) {
 
     return bad(
@@ -2169,11 +2251,7 @@ async function adminSetResult(
   /*
    * 一度確定した正式結果は固定。
    */
-  const saved =
-    await getSavedMonthlyResult(
-      env,
-      roundKey
-    );
+  const saved = roundKey === FINAL_KEY ? null : await getSavedMonthlyResult(env, roundKey);
 
 
   if (saved) {
@@ -2293,6 +2371,18 @@ async function adminSetResult(
     Date.now();
 
 
+  if (roundKey === FINAL_KEY) {
+    const updated = await env.DB.prepare(`
+      UPDATE vote_rounds SET winner_team = ?, finalized_at = ?, updated_at = ?
+      WHERE round_key = ? AND finalized_at IS NULL
+    `).bind(winnerTeam, now, now, FINAL_KEY).run();
+    if (!updated.meta || !updated.meta.changes) return bad(req, '確定済みの問題です', 409);
+    return json(req, { ok: true, round_key: FINAL_KEY, winner_team: winnerTeam,
+      winner_name: teamName(winnerTeam), finalized_at: now,
+      official_result: { period_start: calculated.period_start,
+        period_end: calculated.period_end, rankings: calculated.rankings } });
+  }
+
   const resultInsert =
     monthlyResultInsertStatement(
       env,
@@ -2403,6 +2493,10 @@ export async function adminVoteRoute(
     env
   );
 
+
+  if (p === '/api/admin/vote/final' && m === 'POST') {
+    return await adminFinalSettings(req, env);
+  }
 
   if (
     p ===

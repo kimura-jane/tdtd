@@ -20,7 +20,7 @@
     '2026-09-01';
 
   const CAMPAIGN_END =
-    '2026-12-31';
+    '2027-01-01';
 
   const MEDALS = [
     '🥇',
@@ -985,7 +985,7 @@
    * 11/1〜12/1
    *
    * 12月:
-   * 12/1〜12/31
+   * 12/1〜1/1
    */
   function currentMonthRange(data) {
     let today =
@@ -1016,10 +1016,9 @@
         CAMPAIGN_END;
     }
 
-    const start =
-      monthStartYmd(
-        today
-      );
+    const start = today === CAMPAIGN_END
+      ? prevMonthStartYmd(today)
+      : monthStartYmd(today);
 
     if (!start) {
       return null;

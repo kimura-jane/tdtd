@@ -70,7 +70,7 @@ const LAST_MONDAY_YMD =
 
 
 const CAMPAIGN_END_YMD =
-  '2026-12-31';
+  '2027-01-01';
 
 
 const JST_OFFSET =

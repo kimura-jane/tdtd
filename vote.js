@@ -1929,21 +1929,17 @@
 
     if (title) {
 
-      title.textContent =
-        targetMonthDayText(
-          round.target_date
-        ) +
-        'の優秀チームを予想';
+      title.textContent = round.key === '2027-01'
+        ? '第4問 12月の優秀チームを予想'
+        : targetMonthDayText(round.target_date) + 'の優秀チームを予想';
     }
 
 
     if (question) {
 
-      question.textContent =
-        targetText(
-          round.target_date
-        ) +
-        '時点で、一番減量しているのはどのチーム？';
+      question.textContent = round.key === '2027-01'
+        ? '2026年12月1日から2027年1月1日までで一番減量したチームは？'
+        : targetText(round.target_date) + '時点で、一番減量しているのはどのチーム？';
     }
 
 
@@ -2269,12 +2265,10 @@
         );
 
 
-      title.textContent =
-        targetText(
-          row.target_date
-        ) +
-        '　予想：' +
-        row.team_name;
+      title.textContent = (row.round_key === '2027-01-final'
+        ? '第5問 全期間'
+        : row.round_key === '2027-01' ? '第4問 12月'
+        : targetText(row.target_date)) + '　予想：' + row.team_name;
 
 
       const sub =
@@ -2314,6 +2308,101 @@
      読み込み
      ========================================================== */
 
+  let finalVoteBusy = false;
+
+  async function loadFinalQuiz() {
+    const parent = document.getElementById('voteCard');
+    if (!parent || parent.hidden || finalVoteBusy) return;
+    let box = document.getElementById('finalVoteQuiz');
+    if (!box) {
+      box = document.createElement('section');
+      box.id = 'finalVoteQuiz';
+      box.hidden = true;
+      box.style.marginTop = '24px';
+      box.style.paddingTop = '18px';
+      box.style.borderTop = '1px solid #e5ded5';
+      parent.appendChild(box);
+    }
+    try {
+      const data = await api('/api/vote/final');
+      if (parent.hidden || finalVoteBusy) return;
+      if (data.available === false || !data.round) {
+        box.hidden = true;
+        box.replaceChildren();
+        return;
+      }
+      const round = data.round;
+      const node = (tag, cls, value) => {
+        const el = document.createElement(tag);
+        if (cls) el.className = cls;
+        if (value !== undefined) el.textContent = value;
+        return el;
+      };
+      const heading = node('h2', 'vote-title', '第5問 最終結果予想クイズ');
+      const question = node('p', 'vote-lead', round.question);
+      const deadline = node('div', 'vote-deadline', '投票締切：' + deadlineText(round.deadline_at));
+      const form = node('form');
+      const teams = node('div', 'vote-teams');
+      const inputs = [];
+      for (const team of data.teams || []) {
+        const label = node('label', 'vote-choice ' + team.id);
+        const input = node('input');
+        input.type = 'radio'; input.name = 'minyaseFinalVote'; input.value = team.id;
+        input.checked = !!data.vote && data.vote.team_id === team.id;
+        input.disabled = !round.open;
+        const dot = node('span', 'vote-team-dot ' + team.id);
+        label.append(input, dot, node('span', 'vote-team-name', team.name));
+        teams.appendChild(label); inputs.push(input);
+      }
+      const button = node('button', 'primary', !round.open ? '投票は締め切りました'
+        : data.vote ? '予想を変更する' : 'このチームに投票');
+      button.type = 'submit'; button.disabled = !round.open;
+      const message = node('div', 'vote-msg');
+      form.append(teams, button, message);
+      const children = [heading, question, deadline, form];
+      if (data.vote) {
+        children.push(node('div', 'vote-current', '投票済み　あなたの予想：' + data.vote.team_name));
+        const percentages = data.vote_status && data.vote_status.percentages;
+        if (Array.isArray(percentages) && percentages.length) {
+          const status = node('div', 'vote-status');
+          status.appendChild(node('h3', 'vote-status-title', '現在の投票状況'));
+          for (const row of percentages) {
+            status.appendChild(node('p', '', row.team_name + ' ' + row.percent + '%'));
+          }
+          children.push(status);
+        }
+      }
+      if (round.finalized && round.winner_name) {
+        children.push(node('div', 'vote-current', '正解：' + round.winner_name));
+      }
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (finalVoteBusy || !round.open) return;
+        const checked = inputs.find(input => input.checked);
+        if (!checked) { message.textContent = '予想するチームを選んでください'; return; }
+        finalVoteBusy = true; button.disabled = true;
+        inputs.forEach(input => { input.disabled = true; });
+        try {
+          await api('/api/vote/final', { method: 'POST', body: { team_id: checked.value } });
+          finalVoteBusy = false;
+          await loadFinalQuiz();
+          await loadHistory();
+        } catch (e) {
+          message.textContent = emsg(e); message.className = 'vote-msg ng';
+          if (e && e.message === 'vote_closed') {
+            finalVoteBusy = false; await loadFinalQuiz();
+          } else {
+            button.disabled = false; inputs.forEach(input => { input.disabled = false; });
+          }
+        } finally { finalVoteBusy = false; }
+      });
+      box.replaceChildren(...children);
+      box.hidden = false;
+    } catch (e) {
+      if (box) { box.hidden = true; box.replaceChildren(); }
+    }
+  }
+
   async function loadCurrent() {
 
     if (
@@ -2339,7 +2428,7 @@
       renderCurrent(
         data
       );
-
+      await loadFinalQuiz();
 
       setVoteMessage(
         '',

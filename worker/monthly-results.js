@@ -17,7 +17,7 @@ const COMPETITION_START =
   '2026-09-01';
 
 const COMPETITION_END =
-  '2026-12-31';
+  '2027-01-01';
 
 const TOP_VISIBLE_MS =
   7 * 24 * 60 * 60 * 1000;
@@ -193,7 +193,7 @@ function previousMonthFirst(
  * 2026-10 → 2026-09-01〜2026-10-01
  * 2026-11 → 2026-10-01〜2026-11-01
  * 2026-12 → 2026-11-01〜2026-12-01
- * 2027-01 → 2026-12-01〜2026-12-31
+ * 2027-01 → 2026-12-01〜2027-01-01
  */
 export function monthlyResultPeriod(
   roundKey,
@@ -206,6 +206,10 @@ export function monthlyResultPeriod(
       ''
     );
 
+
+  if (key === '2027-01-final') {
+    return { start: COMPETITION_START, end: COMPETITION_END };
+  }
 
   if (
     key ===

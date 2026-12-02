@@ -1265,6 +1265,13 @@ nav button.on{
     id="vMsg"
   ></div>
 
+  <div class="row" id="finalQuizControls">
+    <strong>第5問 全期間</strong>
+    <span id="finalQuizState">未公開</span>
+    <span>投票締切：2026年12月15日 23:59（日本時間）</span>
+    <button type="button" id="btnFinalPublish">第5問を公開</button>
+    <button type="button" id="btnFinalHide">非公開にする</button>
+  </div>
   <table id="vTbl"></table>
 
 
@@ -6067,6 +6074,20 @@ function voteActionNode(r) {
 }
 
 
+async function setFinalQuizPublication(published) {
+  if (!confirm(published ? '第5問を公開しますか？' : '第5問を非公開にしますか？（投票履歴は残ります）')) return;
+  const publish = $('#btnFinalPublish'), hide = $('#btnFinalHide');
+  publish.disabled = hide.disabled = true;
+  try {
+    await api('/api/admin/vote/final', { method: 'POST', type: 'application/json',
+      body: JSON.stringify({ published }) });
+    await loadVotes();
+  } catch (e) { say($('#vMsg'), emsg(e), false); }
+  finally { publish.disabled = hide.disabled = false; }
+}
+$('#btnFinalPublish').onclick = () => setFinalQuizPublication(true);
+$('#btnFinalHide').onclick = () => setFinalQuizPublication(false);
+
 async function loadVotes() {
 
   try {
@@ -6076,18 +6097,16 @@ async function loadVotes() {
         '/api/admin/vote/rounds?limit=60'
       );
 
-    const rows =
-      d.rounds || [];
-
+    const rows = d.rounds || [];
+    const config = d.final_quiz;
+    $('#finalQuizState').textContent = config && config.published ? '公開中' : '未公開';
     table(
       $('#vTbl'),
       [
         {
-          h: '結果日',
-          f: r =>
-            fmtYmdJp(
-              r.target_date
-            )
+          h: '問題 / 結果日',
+          f: r => (r.round_key === '2027-01-final' ? '第5問 全期間 / '
+            : r.round_key === '2027-01' ? '第4問 12月 / ' : '') + fmtYmdJp(r.target_date)
         },
 
         {
@@ -6159,7 +6178,7 @@ async function loadVoteVoters(
       false;
 
     $('#voterTitle').textContent =
-      fmtYmdJp(
+      (round.round_key === '2027-01-final' ? '第5問 全期間 / ' : round.round_key === '2027-01' ? '第4問 12月 / ' : '') + fmtYmdJp(
         round.target_date
       ) +
       ' の投票者一覧';

@@ -336,17 +336,7 @@
     }
 
 
-    const note =
-      box.querySelector(
-        '.note'
-      );
 
-
-    if (note) {
-
-      note.textContent =
-        '参加コードを入力して、新しい他チームを登録できます。';
-    }
   }
 
 

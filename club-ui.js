@@ -735,6 +735,8 @@
   dominant-baseline:central
 }
 
+.club-chart-detail:empty{display:none;}
+
 .club-chart-detail{
   min-height:33px;
   margin-top:8px;
@@ -2715,7 +2717,7 @@
       } else {
 
         detail.textContent =
-          '公式記録をタップすると詳細を確認できます。';
+          '';
       }
     }
   }
@@ -3261,9 +3263,7 @@
           <div
             class="club-chart-detail"
             id="clubChartDetail"
-          >
-            公式記録をタップすると詳細を確認できます。
-          </div>
+          ></div>
 
         </section>
 

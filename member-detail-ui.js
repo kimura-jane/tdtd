@@ -1351,7 +1351,7 @@
       </h3>
 
       <p class="member-detail-note">
-        グループのスタート日以降。記録が空いた区間は破線で表示します。
+        グループ開始日以降の記録。未記録の区間は破線。
       </p>
 
       <div class="member-detail-chart-wrap"></div>

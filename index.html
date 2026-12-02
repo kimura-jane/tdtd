@@ -2377,7 +2377,7 @@ window.MINYASE_API_BASE =
   },true);
   // Existing fourth-question feedback and server-confirmed fifth-question status.
   const group = document.getElementById('view-group');
-  let lastVoteMsg = '', finalState = '', lastCurrent = '', finalSeen = false;
+  let lastVoteMsg = '', finalState = '', lastCurrent = '', finalSeen = false, currentSeen = false;
   function syncVotes() {
     const m = document.getElementById('voteMsg');
     if (m) {
@@ -2390,10 +2390,11 @@ window.MINYASE_API_BASE =
     }
     const current = document.getElementById('voteCurrent');
     if (current) {
-      const value = current.hidden ? '' : current.textContent.trim();
-      if (value) showCheck(current,!!lastCurrent && value !== lastCurrent);
-      else current.removeAttribute('data-motion-success');
+      const value = current.hidden ? '' : current.textContent.trim().split('\n')[0];
+      if (value.startsWith('投票済み')) showCheck(current,currentSeen && value !== lastCurrent);
+      else { current.removeAttribute('data-motion-success'); current.classList.remove('motion-check'); }
       lastCurrent = value;
+      currentSeen = true;
     }
     const final = document.getElementById('finalVoteQuiz');
     if (!final || final.hidden) return;

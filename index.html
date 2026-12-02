@@ -194,6 +194,63 @@
 
 </style>
 
+
+<!-- 1.0.7: motion enhancement; existing palette and layout are preserved. -->
+<style id="minyase-motion-style">
+[data-motion-success]::before {
+  content:"";
+  display:inline-block;
+  width:.42em;
+  height:.76em;
+  border:solid currentColor;
+  border-width:0 .14em .14em 0;
+  transform:rotate(45deg);
+  margin-right:.65em;
+  margin-bottom:.08em;
+  vertical-align:middle;
+}
+[data-motion-success].motion-check::before {
+  animation:minyaseCheckDraw .30s cubic-bezier(.2,.8,.2,1) both;
+}
+@keyframes minyaseCheckDraw {
+  from { opacity:0; transform:rotate(45deg) scale(.35); }
+  70% { opacity:1; transform:rotate(45deg) scale(1.15); }
+  to { opacity:1; transform:rotate(45deg) scale(1); }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .step,.primary,.tabbtn,.tab,.navbtn {
+    transition:transform .16s cubic-bezier(.2,.8,.2,1),
+      opacity .18s ease, background-color .18s ease, color .18s ease,
+      border-color .18s ease, box-shadow .18s ease, filter .18s ease;
+  }
+  .step:active:not(:disabled) { transform:scale(.94); }
+  .primary:active:not(:disabled),.tabbtn:active:not(:disabled),
+  .tab:active:not(:disabled),.navbtn:active:not(:disabled) { transform:scale(.97); }
+  .sheet { animation:minyaseSheetIn .27s cubic-bezier(.2,.8,.2,1) both; }
+  .member-detail-sheet { animation:minyaseSheetIn .27s cubic-bezier(.2,.8,.2,1) both!important; }
+  #view-group .vote-choice {
+    transition:transform .18s cubic-bezier(.2,.8,.2,1),
+      background-color .18s ease,border-color .18s ease,box-shadow .18s ease;
+  }
+  #view-group .vote-choice:active { transform:scale(.985); }
+}
+@keyframes minyaseSheetIn {
+  from { opacity:0; transform:translateY(14px); }
+  to { opacity:1; transform:none; }
+}
+.tabbar.motion-ready .tabbtn { position:relative; z-index:1; }
+.tabbar.motion-ready .tabbtn.is-on { background:transparent; box-shadow:none; }
+.minyase-tab-indicator {
+  position:absolute; left:0; top:0; pointer-events:none; z-index:0;
+  border-radius:22px; background:var(--grad);
+  box-shadow:0 10px 22px rgba(239,88,196,.18),0 6px 14px rgba(255,141,87,.12);
+}
+@media (prefers-reduced-motion:reduce) {
+  .motion-check::before { animation:none!important; }
+  .member-detail-sheet { animation:none!important; }
+}
+</style>
+
 </head>
 
 
@@ -2168,6 +2225,216 @@ window.MINYASE_API_BASE =
 
 </script>
 
+
+
+<script id="minyase-motion-script">
+(() => {
+  'use strict';
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const active = new Map();
+  const duration = 230;
+  const easing = 'cubic-bezier(.2,.8,.2,1)';
+  const visible = el => !!el && el.isConnected && el.getClientRects().length > 0;
+  function animate(el, frames, ms = duration) {
+    if (reduce.matches || !visible(el) || typeof el.animate !== 'function') return;
+    const prior = active.get(el);
+    if (prior) prior.cancel();
+    try {
+      const a = el.animate(frames, { duration:ms, easing });
+      active.set(el,a);
+      const clear = () => { if (active.get(el) === a) active.delete(el); };
+      a.onfinish = clear;
+      a.oncancel = clear;
+    } catch (_) { /* Visual enhancement only. */ }
+  }
+  function pulse(el) {
+    animate(el,[{opacity:.78,transform:'translateY(2px)'},{opacity:1,transform:'none'}],180);
+  }
+  function showCheck(el, replay) {
+    if (!el) return;
+    el.setAttribute('data-motion-success','');
+    if (!replay || reduce.matches) return;
+    el.classList.remove('motion-check');
+    void el.offsetWidth;
+    el.classList.add('motion-check');
+  }
+  // The record screen also uses .ok for "保存中…"; only confirmed saves get a check.
+  const msg = document.getElementById('msg');
+  if (msg) {
+    let last = '';
+    new MutationObserver(() => {
+      const value = msg.textContent.trim();
+      if (value === last) return;
+      last = value;
+      if (msg.classList.contains('ok') && /で記録しました$/.test(value)) showCheck(msg,true);
+      else { msg.removeAttribute('data-motion-success'); msg.classList.remove('motion-check'); }
+    }).observe(msg,{childList:true,characterData:true,subtree:true});
+  }
+  // Keep the existing gradient; move only its visual highlight, not the actual tabs.
+  const nav = document.querySelector('nav.tabbar');
+  let indicator = null, priorRect = null;
+  function syncIndicator(motion) {
+    if (!nav) return;
+    const tab = nav.querySelector('.tabbtn.is-on');
+    if (!visible(tab)) return;
+    const n = nav.getBoundingClientRect(), t = tab.getBoundingClientRect();
+    const next = {x:t.left-n.left-nav.clientLeft,y:t.top-n.top-nav.clientTop,w:t.width,h:t.height};
+    if (!indicator) {
+      indicator = document.createElement('span');
+      indicator.className = 'minyase-tab-indicator';
+      indicator.setAttribute('aria-hidden','true');
+      nav.prepend(indicator);
+      nav.classList.add('motion-ready');
+    }
+    if (priorRect && next.x === priorRect.x && next.y === priorRect.y &&
+        next.w === priorRect.w && next.h === priorRect.h) return;
+    const from = indicator.getBoundingClientRect();
+    indicator.style.left = next.x + 'px';
+    indicator.style.top = next.y + 'px';
+    indicator.style.width = next.w + 'px';
+    indicator.style.height = next.h + 'px';
+    if (motion && priorRect && from.width && next.w) {
+      animate(indicator,[
+        {transform:'translate('+(from.left-t.left)+'px,'+(from.top-t.top)+'px) scaleX('+(from.width/next.w)+')',transformOrigin:'left center'},
+        {transform:'none',transformOrigin:'left center'}
+      ],260);
+    }
+    priorRect = next;
+  }
+  if (nav) {
+    syncIndicator(false);
+    new MutationObserver(records => {
+      if (records.some(r => r.target.classList.contains('tabbtn'))) syncIndicator(true);
+    }).observe(nav,{subtree:true,attributes:true,attributeFilter:['class']});
+    window.addEventListener('resize',() => syncIndicator(false),{passive:true});
+  }
+  let clubUntil = 0;
+  let clubFrame = 0;
+  let oldRank = new Map();
+  let rankFrame = 0;
+  let rankMode = '';
+  function rankMotion() {
+    rankFrame = 0;
+    const list = document.getElementById('rankList');
+    if (!visible(list)) { oldRank.clear(); return; }
+    const mode = (document.querySelector('#rankTabs .is-on') || {}).textContent || '';
+    const next = new Map(), duplicates = new Set();
+    Array.from(list.children).forEach((row,index) => {
+      const name = row.querySelector('.nm');
+      if (!name) return;
+      const key = name.textContent.trim();
+      if (!key) return;
+      if (next.has(key)) { duplicates.add(key); return; }
+      next.set(key,{row,index,top:row.getBoundingClientRect().top});
+    });
+    duplicates.forEach(k=>next.delete(k));
+    if (mode === rankMode && next.size > 1 && next.size === oldRank.size &&
+        Array.from(next.keys()).every(k=>oldRank.has(k))) {
+      next.forEach((v,k) => {
+        const before = oldRank.get(k);
+        if (before.index !== v.index && Math.abs(before.top-v.top) < 600) {
+          animate(v.row,[{transform:'translateY('+(before.top-v.top)+'px)'},{transform:'none'}],280);
+        }
+      });
+    }
+    rankMode = mode;
+    oldRank = next;
+  }
+  const rank = document.getElementById('rankList');
+  if (rank) {
+    new MutationObserver(() => {
+      if (!rankFrame) rankFrame = requestAnimationFrame(rankMotion);
+    }).observe(rank,{childList:true});
+  }
+  function clubMotion() {
+    clubFrame = 0;
+    if (Date.now() > clubUntil) return;
+    const chart = document.getElementById('clubChart');
+    if (!visible(chart)) return;
+    clubUntil = 0;
+    const lines = chart.querySelectorAll('.club-chart-line');
+    if (lines.length) lines.forEach(line => animate(line,[{opacity:.25},{opacity:1}],300));
+    else pulse(chart);
+  }
+  document.addEventListener('click',event => {
+    const target = event.target.closest && event.target.closest('button');
+    if (!target || target.disabled) return;
+    if (target.matches('#plus,#minus')) {
+      const input = document.getElementById('kgInput');
+      const before = input && input.value;
+      requestAnimationFrame(() => { if (input && input.value !== before) pulse(input); });
+    }
+    if (target.matches('#periodTabs button,#prevRange,#nextRange')) {
+      requestAnimationFrame(() => pulse(document.getElementById('chart')));
+    }
+    if (target.matches('[data-club-chart-mode]')) {
+      clubUntil = Date.now()+1200;
+      if (!clubFrame) clubFrame = requestAnimationFrame(clubMotion);
+    }
+    if (target.matches('#rankTabs button,.tabbtn')) {
+      oldRank.clear();
+    }
+  },true);
+  // Existing fourth-question feedback and server-confirmed fifth-question status.
+  const group = document.getElementById('view-group');
+  let lastVoteMsg = '', finalState = '', lastCurrent = '', finalSeen = false;
+  function syncVotes() {
+    const m = document.getElementById('voteMsg');
+    if (m) {
+      const value = m.textContent.trim();
+      if (value !== lastVoteMsg) {
+        if (m.classList.contains('ok') && /に投票しました$/.test(value)) showCheck(m,true);
+        else { m.removeAttribute('data-motion-success'); m.classList.remove('motion-check'); }
+      }
+      lastVoteMsg = value;
+    }
+    const current = document.getElementById('voteCurrent');
+    if (current) {
+      const value = current.hidden ? '' : current.textContent.trim();
+      if (value) showCheck(current,!!lastCurrent && value !== lastCurrent);
+      else current.removeAttribute('data-motion-success');
+      lastCurrent = value;
+    }
+    const final = document.getElementById('finalVoteQuiz');
+    if (!final || final.hidden) return;
+    final.querySelectorAll('.vote-choice').forEach(label => {
+      const input = label.querySelector('input[type=radio]');
+      if (input) label.classList.toggle('is-selected',input.checked);
+    });
+    const confirmed = Array.from(final.querySelectorAll('.vote-current')).find(n=>n.textContent.trim().startsWith('投票済み'));
+    const state = confirmed ? confirmed.textContent.trim() : '';
+    if (confirmed) showCheck(confirmed,finalSeen && state !== finalState);
+    finalState = state;
+    finalSeen = true;
+  }
+  if (group) {
+    group.addEventListener('change',event => {
+      if (event.target.matches('#finalVoteQuiz input[type=radio]')) syncVotes();
+    });
+    let voteFrame = 0;
+    new MutationObserver(records => {
+      const voteChanged = records.some(r => {
+        const n = r.target.nodeType === 1 ? r.target : r.target.parentElement;
+        return (n && n.closest('#voteCard')) ||
+          Array.from(r.addedNodes).some(a=>a.nodeType===1 && (a.id==='voteCard'||a.id==='finalVoteQuiz'));
+      });
+      if (voteChanged && !voteFrame) voteFrame = requestAnimationFrame(()=>{voteFrame=0;syncVotes();});
+      if (Date.now() <= clubUntil && records.some(r=>r.target.nodeType===1 &&
+          (r.target.id==='clubChart'||r.target.closest('#clubChart')))) {
+        if (!clubFrame) clubFrame=requestAnimationFrame(clubMotion);
+      }
+    }).observe(group,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden']});
+    syncVotes();
+  }
+  const clearMotion = () => {
+    if (!reduce.matches) return;
+    active.forEach(a=>a.cancel());
+    active.clear();
+  };
+  if (reduce.addEventListener) reduce.addEventListener('change',clearMotion);
+  else if (reduce.addListener) reduce.addListener(clearMotion);
+})();
+</script>
 
 </body>
 </html>

@@ -1577,25 +1577,10 @@
   }
 
 
-  function renderVoteStatus(data) {
-
-    const box =
-      document.getElementById(
-        'voteStatus'
-      );
-
-
-    const donut =
-      document.getElementById(
-        'voteDonut'
-      );
-
-
-    const legend =
-      document.getElementById(
-        'voteStatusLegend'
-      );
-
+  function renderVoteStatus(data, targets) {
+    const box = targets ? targets.box : document.getElementById('voteStatus');
+    const donut = targets ? targets.donut : document.getElementById('voteDonut');
+    const legend = targets ? targets.legend : document.getElementById('voteStatusLegend');
 
     if (
       !box ||
@@ -2365,10 +2350,19 @@
         const percentages = data.vote_status && data.vote_status.percentages;
         if (Array.isArray(percentages) && percentages.length) {
           const status = node('div', 'vote-status');
-          status.appendChild(node('h3', 'vote-status-title', '現在の投票状況'));
-          for (const row of percentages) {
-            status.appendChild(node('p', '', row.team_name + ' ' + row.percent + '%'));
-          }
+          const head = node('div', 'vote-status-head');
+          head.appendChild(node('h3', 'vote-status-title', '現在の投票状況'));
+          const body = node('div', 'vote-status-body');
+          const donut = node('div', 'vote-donut');
+          donut.setAttribute('role', 'img');
+          donut.setAttribute('aria-label', '現在の投票割合');
+          const center = node('div', 'vote-donut-center');
+          center.append(document.createTextNode('投票者内'), node('br'), document.createTextNode('割合'));
+          donut.appendChild(center);
+          const legend = node('div', 'vote-status-legend');
+          body.append(donut, legend);
+          status.append(head, body);
+          renderVoteStatus(data, { box: status, donut, legend });
           children.push(status);
         }
       }

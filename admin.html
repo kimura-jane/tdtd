@@ -1274,6 +1274,11 @@ nav button.on{
   </div>
   <table id="vTbl"></table>
 
+  <h3>正解数別一覧</h3>
+  <div class="msg" id="quizScoreMsg" aria-live="polite"></div>
+  <table id="quizScoreTbl"></table>
+
+
 
   <div
     class="voter-box"
@@ -6088,7 +6093,85 @@ async function setFinalQuizPublication(published) {
 $('#btnFinalPublish').onclick = () => setFinalQuizPublication(true);
 $('#btnFinalHide').onclick = () => setFinalQuizPublication(false);
 
+
+const QUIZ_SCORE_KEYS = ['2026-10', '2026-11', '2026-12', '2027-01', '2027-01-final'];
+let quizScoreRequest = 0;
+
+function quizScoreGroups(users, rounds, voterLists) {
+  const targetGroups = new Set(['84Q8CG58', 'AJ6N7AFJ', 'T92787Z2', 'XGQGRGRV', 'C47DTD4C']);
+  const members = new Map();
+  for (const u of users) {
+    if (!u.member_id || u.member_id === '__MINYASE_OPERATOR__' ||
+        !String(u.nickname || '').trim() ||
+        !targetGroups.has(String(u.group_id || '').toUpperCase().replace(/[^0-9A-Z]/g, ''))) continue;
+    members.set(u.member_id, { nickname: String(u.nickname).trim(), member_id: u.member_id, group_name: u.group_name || '', correct: 0, answered: 0 });
+  }
+  for (let i = 0; i < rounds.length; i++) {
+    const seen = new Set();
+    for (const v of voterLists[i]) {
+      const u = members.get(v.member_id);
+      if (!u || seen.has(v.member_id)) continue;
+      seen.add(v.member_id);
+      u.answered++;
+      if (v.team_id === rounds[i].winner_team) u.correct++;
+    }
+  }
+  const groups = [];
+  for (let n = rounds.length; n >= 0; n--) groups.push({ label: n + '問正解', members: [] });
+  const unanswered = { label: '未回答', members: [] };
+  for (const u of members.values()) {
+    (u.answered ? groups[rounds.length - u.correct] : unanswered).members.push(u);
+  }
+  groups.push(unanswered);
+  for (const g of groups) g.members.sort((a,b) => a.nickname.localeCompare(b.nickname, 'ja') || a.member_id.localeCompare(b.member_id));
+  return { total: members.size, groups };
+}
+
+async function loadQuizScores(rows) {
+  const request = ++quizScoreRequest;
+  const msg = $('#quizScoreMsg');
+  const tbl = $('#quizScoreTbl');
+  tbl.innerHTML = '';
+  say(msg, '集計中…', true);
+  try {
+    const rounds = QUIZ_SCORE_KEYS.map(key => rows.find(r => r.round_key === key))
+      .filter(r => r && r.finalized && r.winner_team);
+    const [userData, ...votes] = await Promise.all([
+      api('/api/admin/users'),
+      ...rounds.map(r => api('/api/admin/vote/voters?round_key=' + encodeURIComponent(r.round_key)))
+    ]);
+    if (request !== quizScoreRequest) return;
+    if (!Array.isArray(userData.users) || votes.some((v,i) =>
+      !Array.isArray(v.voters) || !v.round || !v.round.finalized ||
+      v.round.round_key !== rounds[i].round_key || v.round.winner_team !== rounds[i].winner_team)) {
+      throw new Error('集計データが更新されました。再読み込みしてください。');
+    }
+    const result = quizScoreGroups(userData.users, rounds, votes.map(v => v.voters));
+    if (!rounds.length) {
+      say(msg, '確定済みの問題はありません（名前登録済み ' + result.total + '人）', true);
+      return;
+    }
+    const names = new Map();
+    for (const g of result.groups) for (const u of g.members) names.set(u.nickname, (names.get(u.nickname) || 0) + 1);
+    table(tbl, [
+      { h: '正解数', f: g => g.label },
+      { h: '人数', f: g => g.members.length + '人', n: true },
+      { h: '名前', f: g => g.members.map(u => names.get(u.nickname) > 1
+          ? u.nickname + '（' + (u.group_name ? u.group_name + ' / ' : '') + u.member_id + '）'
+          : u.nickname).join('、') || '—' }
+    ], result.groups);
+    say(msg, '確定済み ' + rounds.length + '問 / 名前登録済み ' + result.total + '人（未回答は確定済みの問題への回答なし）', true);
+  } catch (e) {
+    if (request !== quizScoreRequest) return;
+    tbl.innerHTML = '';
+    say(msg, '正解数の集計に失敗：' + emsg(e), false);
+  }
+}
+
 async function loadVotes() {
+  ++quizScoreRequest;
+  $('#quizScoreTbl').innerHTML = '';
+  say($('#quizScoreMsg'), '読み込み中…', true);
 
   try {
 
@@ -6151,9 +6234,14 @@ async function loadVotes() {
       true
     );
 
+    await loadQuizScores(rows);
+
   } catch (e) {
 
     $('#vTbl').innerHTML = '';
+    ++quizScoreRequest;
+    $('#quizScoreTbl').innerHTML = '';
+    say($('#quizScoreMsg'), '問題一覧を取得できませんでした', false);
 
     say(
       $('#vMsg'),

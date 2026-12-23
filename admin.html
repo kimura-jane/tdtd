@@ -259,6 +259,36 @@ nav button.on{
   white-space:nowrap;
 }
 
+.quiz-simulation{
+  margin-top:20px;
+  padding-top:16px;
+  border-top:1px solid var(--line);
+}
+
+.quiz-sim-fields{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));
+  gap:8px 12px;
+}
+
+.quiz-sim-fields select,
+#btnQuizSim{
+  min-height:44px;
+}
+
+.quiz-sim-result{
+  margin-top:12px;
+  overflow-wrap:anywhere;
+}
+
+.quiz-sim-result td:first-child{
+  white-space:nowrap;
+}
+
+.quiz-sim-result td.n{
+  white-space:nowrap;
+}
+
 .winner{
   color:var(--good);
   font-weight:700;
@@ -1277,6 +1307,20 @@ nav button.on{
   <h3>正解数別一覧</h3>
   <div class="msg" id="quizScoreMsg" aria-live="polite"></div>
   <table id="quizScoreTbl"></table>
+
+  <div class="quiz-simulation">
+    <h3>正解数の仮計算</h3>
+    <p class="mut" style="font-size:13px">未確定の問題に仮の正解を選択します。正式結果・投票データは変更されません。</p>
+    <div class="quiz-sim-fields" id="quizSimQuestions"></div>
+    <div class="row">
+      <button type="button" id="btnQuizSim" disabled>仮計算</button>
+    </div>
+    <div class="msg" id="quizSimMsg" aria-live="polite"></div>
+    <div class="quiz-sim-result" id="quizSimResult" hidden>
+      <p><strong id="quizSimCount"></strong></p>
+      <table id="quizSimTbl"></table>
+    </div>
+  </div>
 
 
 
@@ -6168,7 +6212,153 @@ async function loadQuizScores(rows) {
   }
 }
 
+// Simulation stays in the admin browser. It never calls the result/publish endpoints.
+const QUIZ_SIM_LABELS = ['第1問 9月', '第2問 10月', '第3問 11月', '第4問 12月', '第5問 全期間'];
+let quizSimRequest = 0;
+let quizSimRounds = [];
+let voteLoadRequest = 0;
+
+function clearQuizSimulationResult() {
+  ++quizSimRequest;
+  $('#quizSimResult').hidden = true;
+  $('#quizSimCount').textContent = '';
+  $('#quizSimTbl').innerHTML = '';
+}
+
+function resetQuizSimulation(message) {
+  clearQuizSimulationResult();
+  quizSimRounds = [];
+  $('#quizSimQuestions').replaceChildren();
+  $('#btnQuizSim').disabled = true;
+  say($('#quizSimMsg'), message, true);
+}
+
+function renderQuizSimulationControls(rows) {
+  resetQuizSimulation('仮の正解を選んで「仮計算」を押してください。');
+  quizSimRounds = QUIZ_SCORE_KEYS.map(key => rows.find(r => r.round_key === key) || null);
+  quizSimRounds.forEach((round, i) => {
+    const field = document.createElement('div');
+    const label = document.createElement('label');
+    const select = document.createElement('select');
+    select.id = 'quizSimQuestion' + i;
+    label.htmlFor = select.id;
+    label.textContent = QUIZ_SIM_LABELS[i];
+    const fixed = !!(round && round.finalized);
+    if (!round || !fixed) {
+      const empty = document.createElement('option');
+      empty.value = '';
+      empty.textContent = round ? '仮の正解を選択' : '問題データなし';
+      select.appendChild(empty);
+    }
+    if (round) {
+      for (const team of VOTE_TEAMS) {
+        const option = document.createElement('option');
+        option.value = team.id;
+        option.textContent = team.name + (fixed && round.winner_team === team.id ? '（確定済み）' : '');
+        select.appendChild(option);
+      }
+    }
+    select.value = fixed ? round.winner_team || '' : '';
+    select.disabled = !round || fixed;
+    if (fixed && !select.value) {
+      const invalid = document.createElement('option');
+      invalid.value = '';
+      invalid.textContent = '確定データ不正';
+      select.prepend(invalid);
+      select.value = '';
+    }
+    select.onchange = quizSimulationChanged;
+    field.append(label, select);
+    $('#quizSimQuestions').appendChild(field);
+  });
+  quizSimulationChanged();
+}
+
+function updateQuizSimulationButton() {
+  $('#btnQuizSim').disabled = quizSimRounds.length !== QUIZ_SCORE_KEYS.length ||
+    quizSimRounds.some((round, i) => !round || !VOTE_TEAMS.some(t => t.id === $('#quizSimQuestion' + i)?.value));
+}
+
+function quizSimulationChanged() {
+  clearQuizSimulationResult();
+  updateQuizSimulationButton();
+  if (quizSimRounds.some(r => !r)) {
+    say($('#quizSimMsg'), '全5問の問題データが揃っていません。読み込み直してください。', false);
+  } else if (quizSimRounds.some(r => r.finalized && !VOTE_TEAMS.some(t => t.id === r.winner_team))) {
+    say($('#quizSimMsg'), '確定済みの正解データが不正です。読み込み直してください。', false);
+  } else {
+    say($('#quizSimMsg'), '未確定の問題に仮の正解を選び、仮計算を押してください。', true);
+  }
+}
+
+function renderQuizSimulationResult(result, openCount) {
+  const names = new Map();
+  for (const g of result.groups) for (const u of g.members) names.set(u.nickname, (names.get(u.nickname) || 0) + 1);
+  const name = u => names.get(u.nickname) > 1
+    ? u.nickname + '（' + (u.group_name ? u.group_name + ' / ' : '') + u.member_id + '）' : u.nickname;
+  const oneOrMore = result.groups.flatMap(g => g.members).filter(u => u.correct >= 1).length;
+  $('#quizSimCount').textContent = '1問以上正解：' + oneOrMore + '人 / 対象 ' + result.total + '人';
+  table($('#quizSimTbl'), [
+    { h: '正解数', f: g => g.label },
+    { h: '人数', f: g => g.members.length + '人', n: true },
+    { h: '名前', f: g => g.members.map(name).join('、') || '—' }
+  ], result.groups);
+  $('#quizSimResult').hidden = false;
+  const notes = ['仮集計：全5問 / 名前登録済みの対象5グループ'];
+  if (openCount) notes.push('投票締切前の問題を含むため、今後の投票で人数が変わる可能性があります。');
+  say($('#quizSimMsg'), notes.join('\n'), true);
+}
+
+async function loadQuizSimulation() {
+  const snapshot = quizSimRounds.slice();
+  if (snapshot.length !== QUIZ_SCORE_KEYS.length || snapshot.some(r => !r)) return;
+  clearQuizSimulationResult();
+  const request = quizSimRequest;
+  const auth = token();
+  const button = $('#btnQuizSim');
+  const stillCurrent = () => request === quizSimRequest && auth === token();
+  const chosen = snapshot.map((r, i) => ({
+    round: r,
+    winner: $('#quizSimQuestion' + i).value
+  }));
+  if (chosen.some(({round, winner}) => !VOTE_TEAMS.some(t => t.id === winner) ||
+      (round.finalized && winner !== round.winner_team))) {
+    say($('#quizSimMsg'), '全5問の正解を設定してください。', false);
+    return;
+  }
+  button.disabled = true;
+  say($('#quizSimMsg'), '集計中…', true);
+  try {
+    const [userData, ...votes] = await Promise.all([
+      api('/api/admin/users'),
+      ...chosen.map(({round}) => api('/api/admin/vote/voters?round_key=' + encodeURIComponent(round.round_key)))
+    ]);
+    if (!stillCurrent()) return;
+    if (!Array.isArray(userData.users) || votes.some((v,i) => {
+      const r = chosen[i].round;
+      return !Array.isArray(v.voters) || !v.round || v.round.round_key !== r.round_key ||
+        !!v.round.finalized !== !!r.finalized || (r.finalized && v.round.winner_team !== r.winner_team);
+    })) {
+      throw new Error('集計データが更新されました。「読み込む」からやり直してください。');
+    }
+    const rounds = chosen.map(({round, winner}) => ({...round, winner_team: winner}));
+    const result = quizScoreGroups(userData.users, rounds, votes.map(v => v.voters));
+    const openCount = votes.filter(v => !v.round.finalized && Number(v.round.deadline_at) > Date.now()).length;
+    renderQuizSimulationResult(result, openCount);
+  } catch (e) {
+    if (stillCurrent()) say($('#quizSimMsg'), '仮計算に失敗：' + emsg(e), false);
+  } finally {
+    if (stillCurrent()) button.disabled = false;
+  }
+}
+
+$('#btnQuizSim').onclick = loadQuizSimulation;
+
 async function loadVotes() {
+  const loadRequest = ++voteLoadRequest;
+  const auth = token();
+  const stillCurrent = () => loadRequest === voteLoadRequest && auth === token();
+  resetQuizSimulation('問題を読み込み中…');
   ++quizScoreRequest;
   $('#quizScoreTbl').innerHTML = '';
   say($('#quizScoreMsg'), '読み込み中…', true);
@@ -6180,7 +6370,9 @@ async function loadVotes() {
         '/api/admin/vote/rounds?limit=60'
       );
 
+    if (!stillCurrent()) return;
     const rows = d.rounds || [];
+    renderQuizSimulationControls(rows);
     const config = d.final_quiz;
     $('#finalQuizState').textContent = config && config.published ? '公開中' : '未公開';
     table(
@@ -6238,7 +6430,9 @@ async function loadVotes() {
 
   } catch (e) {
 
+    if (!stillCurrent()) return;
     $('#vTbl').innerHTML = '';
+    resetQuizSimulation('問題一覧を取得できませんでした');
     ++quizScoreRequest;
     $('#quizScoreTbl').innerHTML = '';
     say($('#quizScoreMsg'), '問題一覧を取得できませんでした', false);
@@ -6603,6 +6797,9 @@ $('#btnLogout').onclick =
     $('#app').hidden =
       true;
 
+    ++voteLoadRequest;
+    ++quizScoreRequest;
+    resetQuizSimulation('');
     closeUserDetail();
 
     say(
